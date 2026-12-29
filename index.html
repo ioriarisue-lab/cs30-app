@@ -137,6 +137,18 @@
   .wave-modal{position:fixed;inset:0;z-index:50;background:var(--paper);display:none;flex-direction:column;
               padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);}
   .wave-modal.show{display:flex;}
+  .save-modal{position:fixed;inset:0;z-index:60;background:rgba(20,30,28,.45);display:none;align-items:center;justify-content:center;padding:16px;}
+  .save-modal.show{display:flex;}
+  .save-box{background:#fff;border-radius:14px;width:100%;max-width:440px;max-height:90vh;overflow:auto;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.2);}
+  .save-box h3{margin:0 0 10px;font-size:15px;color:var(--accent);}
+  .save-box .fl{font-size:12px;color:#5d6e69;margin:10px 0 4px;font-weight:700;}
+  .save-box input[type=text]{width:100%;box-sizing:border-box;font-size:15px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;}
+  .save-files label{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 2px;border-bottom:1px solid #eef2f1;word-break:break-all;}
+  .save-files small{color:#8a9a95;margin-left:auto;white-space:nowrap;}
+  .save-btns{display:flex;gap:8px;margin-top:14px;}
+  .save-btns button{flex:1;padding:11px 6px;border-radius:9px;border:1px solid var(--line);background:#fff;font-size:14px;font-weight:700;cursor:pointer;color:#3d4d49;}
+  .save-btns button.pri{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .save-btns button:disabled{opacity:.45;cursor:default;}
   .wave-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);}
   .wave-head .t{font-size:14px;font-weight:700;color:var(--accent);}
   .wave-head button{padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:#fff;font-size:13px;font-weight:600;cursor:pointer;}
@@ -415,6 +427,9 @@
     <button class="btn" id="csvTs">CSV（時系列）</button>
     <button class="btn" id="csvSum">CSV（集計）</button>
   </div>
+  <div class="controls sub" id="ctrlSave" style="padding-top:0;display:none;">
+    <button class="btn primary" id="saveOpen">名前をつけて保存・共有</button>
+  </div>
 
   <div class="controls sub" id="installRow" style="display:none;">
     <button class="btn primary" id="installBtn">アプリとしてインストール</button>
@@ -593,6 +608,29 @@
 </div>
 
 <!-- 波形モーダル -->
+<div class="save-modal" id="saveModal" role="dialog" aria-modal="true" aria-labelledby="saveTitle">
+  <div class="save-box">
+    <h3 id="saveTitle">保存・共有</h3>
+    <div class="fl"><label for="saveName">ファイル名</label></div>
+    <input type="text" id="saveName" autocomplete="off" />
+    <div class="run-desc" id="saveNameHint" style="margin-top:4px;"></div>
+    <div class="fl">保存するファイル</div>
+    <div class="save-files" id="saveFiles"></div>
+    <div class="fl"><label for="saveHow">保存のしかた</label></div>
+    <select id="saveHow" style="width:100%;font-size:14px;padding:8px;">
+      <option value="zip">ZIPにまとめる</option>
+      <option value="flat">個別に保存</option>
+      <option value="folder">指定したフォルダに保存</option>
+    </select>
+    <div class="save-btns">
+      <button class="pri" id="saveDo">保存</button>
+      <button id="saveShare">共有</button>
+      <button id="saveCancel">閉じる</button>
+    </div>
+    <div class="run-desc" id="saveMsg" style="margin-top:8px;"></div>
+  </div>
+</div>
+
 <div class="wave-modal" id="waveModal">
   <div class="wave-head">
     <div class="t">波形（10回重ねがき）</div>
@@ -3597,6 +3635,90 @@ async function makeZip(entries){
    1回の計測で出るファイル（集計CSV・時系列CSV・動画）を集めてから、
    選んだ方法でまとめて保存する。動画は録画停止後に少し遅れて届くため、
    全部そろうか、待ち時間が過ぎるまで待ってから書き出す。 */
+/* ===== 名前をつけて保存・共有 =====
+   計測・解析が終わると、できたファイル（動画・CSV）をここにまとめて表示する。
+   ファイル名の先頭（既定は自動でつけた名前）を変えて、保存するファイルを選び、保存または共有する。 */
+const SaveDlg={
+  base:'', files:[],
+  fmt(b){ const m=b/1048576; return m>=1? m.toFixed(1)+' MB' : Math.max(1,Math.round(b/1024))+' KB'; },
+  /* 先頭の名前を差し替える（例：CS30_..._summary.csv → 新しい名前_summary.csv） */
+  renamed(f,nb){ return f.name.startsWith(this.base) ? nb+f.name.slice(this.base.length) : nb+'_'+f.name; },
+  newBase(){ return safeNameLong($('saveName').value) || this.base; },
+  open(base, files){
+    if(!files || !files.length){ banner('info','保存できるファイルがまだありません。先に計測または解析を行ってください。'); return; }
+    this.base=base; this.files=files;
+    $('saveName').value=base;
+    $('saveHow').value = ($('saveMode').value==='folder' && !Bundle.dirHandle) ? 'zip' : $('saveMode').value;
+    $('saveShare').disabled = !this.canShareAny();
+    $('saveMsg').textContent = this.canShareAny() ? '' : 'この端末のブラウザはファイルの共有に対応していません。保存してから共有してください。';
+    this.list(); $('saveModal').classList.add('show');
+    setTimeout(()=>{ try{ $('saveName').focus(); $('saveName').select(); }catch(e){} },50);
+    $('ctrlSave').style.display='flex';
+  },
+  list(){
+    const nb=this.newBase(), box=$('saveFiles'); box.innerHTML='';
+    this.files.forEach((f,i)=>{
+      const l=document.createElement('label');
+      l.innerHTML='<input type="checkbox" data-i="'+i+'" '+(f.off?'':'checked')+'> <span></span><small>'+this.fmt(f.blob.size)+'</small>';
+      l.querySelector('span').textContent=this.renamed(f,nb);
+      l.querySelector('input').addEventListener('change',e=>{ f.off=!e.target.checked; this.update(); });
+      box.appendChild(l);
+    });
+    $('saveNameHint').textContent = $('saveHow').value==='zip' ? '保存されるZIP：'+nb+'.zip' :
+      ($('saveHow').value==='folder' ? '保存先：'+(Bundle.dirName||'（フォルダ未指定）')+' / '+nb : '');
+    this.update();
+  },
+  picked(){
+    const nb=this.newBase();
+    return this.files.filter(f=>!f.off).map(f=>({name:this.renamed(f,nb), blob:f.blob}));
+  },
+  update(){ const n=this.picked().length; $('saveDo').disabled=!n; $('saveShare').disabled=!n||!this.canShareAny(); },
+  canShareAny(){ return !!(navigator.share && navigator.canShare); },
+  async save(){
+    const how=$('saveHow').value, files=this.picked(), nb=this.newBase();
+    if(!files.length) return;
+    if(how==='folder' && !Bundle.dirHandle){ await Bundle.pickDir(); if(!Bundle.dirHandle) return; }
+    try{
+      await Bundle.write(nb, files, how);
+      this.close();
+    }catch(e){ $('saveMsg').textContent='保存に失敗しました：'+String(e&&e.message||e); }
+  },
+  async share(){
+    const files=this.picked(), nb=this.newBase();
+    if(!files.length) return;
+    try{
+      let list;
+      if($('saveHow').value==='zip' && files.length>1){
+        const zip=await makeZip(files.map(f=>({name:nb+'/'+f.name, blob:f.blob})));
+        list=[new File([zip], nb+'.zip', {type:'application/zip'})];
+      }else{
+        list=files.map(f=>new File([f.blob], f.name, {type:f.blob.type||'application/octet-stream'}));
+      }
+      if(!navigator.canShare({files:list})){
+        $('saveMsg').textContent='この組み合わせのファイルは共有できません。ZIPにまとめるか、保存してから共有してください。'; return;
+      }
+      await navigator.share({files:list, title:nb});
+      statusLine.textContent='共有しました：'+nb;
+      this.close();
+    }catch(e){
+      if(e && e.name==='AbortError') return;   /* 共有画面を閉じただけ */
+      $('saveMsg').textContent='共有できませんでした：'+String(e&&e.message||e);
+    }
+  },
+  close(){ $('saveModal').classList.remove('show'); }
+};
+/* ファイル名用。safeName より長く残す */
+function safeNameLong(t){
+  return String(t||'').trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\s+/g,'_').replace(/^\.+/,'').slice(0,80);
+}
+$('saveName').addEventListener('input',()=>SaveDlg.list());
+$('saveHow').addEventListener('change',()=>SaveDlg.list());
+$('saveDo').addEventListener('click',()=>SaveDlg.save());
+$('saveShare').addEventListener('click',()=>SaveDlg.share());
+$('saveCancel').addEventListener('click',()=>SaveDlg.close());
+$('saveOpen').addEventListener('click',()=>SaveDlg.open(SaveDlg.base, SaveDlg.files));
+$('saveName').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); SaveDlg.save(); } });
+
 const Bundle={
   base:null, files:[], expectVideo:false, sealed:false, timer:null,
   dirHandle:null, dirName:null, busy:false,
@@ -3621,11 +3743,15 @@ const Bundle={
   async flush(){
     if(this.busy || !this.base || !this.files.length) return;
     if(this.expectVideo || !this.sealed) return;
-    this.busy=true;
     if(this.timer){ clearTimeout(this.timer); this.timer=null; }
     const base=this.base, files=this.files.slice();
     this.base=null; this.files=[]; this.sealed=false;
-    const mode=$('saveMode').value;
+    /* すぐには保存せず、名前を確かめてから保存・共有する */
+    SaveDlg.open(base, files);
+  },
+  /* 名前と方法を決めたあとに実際に書き出す */
+  async write(base, files, mode){
+    this.busy=true;
     try{
       if(mode==='folder' && this.dirHandle){
         await this.writeFolder(base, files);
@@ -3644,6 +3770,8 @@ const Bundle={
     }catch(e){
       Rec.lastError=String(e&&e.message||e);
       banner('warn','保存に失敗しました：'+Rec.lastError);
+      this.busy=false; Rec.updateHint();
+      throw e;
     }
     Rec.updateHint();
     this.busy=false;
