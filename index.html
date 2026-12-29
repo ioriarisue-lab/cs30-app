@@ -199,7 +199,7 @@
   <header>
     <div>
       <div class="title">立ち座りテスト計測</div>
-      <div class="sub">CS-30 / CS-10・骨格推定</div>
+      <div class="sub">CS-30 / CS-10・骨格推定　<span id="appVer">v1.11.1</span></div>
     </div>
     <div class="sub" id="fpsTag">-- fps</div>
   </header>
@@ -4666,6 +4666,16 @@ Rec.updateHint();
 renderRepTable();
 EX.init();
 applyRunMode();
+/* バージョン表示。画面の版と、端末に保存されている版（キャッシュ名）がずれていれば知らせる */
+const APP_VERSION='1.11.1';
+(async function(){
+  try{
+    const keys=await caches.keys();
+    const c=keys.find(k=>/^shell-cs30-v/.test(k));
+    const saved=c?c.replace(/^shell-cs30-v/,''):'';
+    $('appVer').textContent='v'+APP_VERSION+(saved&&saved!==APP_VERSION?'（更新待ち：端末には v'+saved+'）':'');
+  }catch(e){}
+})();
 (function(){
   let k='mp'; try{ k=localStorage.getItem('cs30-engine')||'mp'; }catch(e){}
   Engine.kind = (k==='rtm')?'rtm':'mp';
